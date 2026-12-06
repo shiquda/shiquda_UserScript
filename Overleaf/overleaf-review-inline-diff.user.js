@@ -1,8 +1,9 @@
 // ==UserScript==
 // @name         Overleaf Review Inline Diff
 // @namespace    http://tampermonkey.net/
-// @version      0.4.2
+// @version      0.4.3
 // @description  Review inline diffs in Overleaf, or open a wider view to accept or reject changes.
+// @license      MIT
 // @match        https://*.overleaf.com/project/*
 // @run-at       document-idle
 // @sandbox      DOM
