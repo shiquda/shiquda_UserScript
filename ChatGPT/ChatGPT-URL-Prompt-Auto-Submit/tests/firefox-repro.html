@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>URL prompt auto-submit: local timing fixture</title>
+<style>
+    .ProseMirror { white-space: pre-wrap; border: 1px solid; min-height: 2em; }
+    .ProseMirror p { margin: 0; }
+</style>
+<h1>Local composer timing test (no ChatGPT requests)</h1>
+<pre id="trace"></pre>
+<script>
+    const initial = new URL(location.href);
+    const target = initial.searchParams.get('q') || initial.searchParams.get('prompt');
+    const mode = initial.searchParams.get('case') || 'delayed';
+    const rich = mode === 'rich';
+    const editor = document.createElement(rich ? 'div' : 'textarea');
+    editor.id = 'prompt-textarea';
+    if (rich) {
+        editor.className = 'ProseMirror';
+        editor.contentEditable = 'true';
+    }
+    const form = document.createElement('form');
+    form.setAttribute('data-chatgpt-composer', '');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.id = 'composer-submit-button';
+    button.setAttribute('aria-label', 'Send message');
+    button.textContent = 'Send message';
+    if (mode === 'enter') button.hidden = true;
+    const events = [];
+    const start = performance.now();
+    const getText = () => rich
+        ? [...editor.children].map(p => p.textContent).join('\n')
+        : editor.value;
+
+    function record(stage, details = {}) {
+        events.push({ ms: Math.round(performance.now() - start), stage,
+            editor: getText(), url: location.href, ...details });
+        document.getElementById('trace').textContent = JSON.stringify(events, null, 2);
+    }
+
+    function populate(text) {
+        if (rich) {
+            editor.replaceChildren(...text.split('\n').map(line => {
+                const p = document.createElement('p');
+                if (line) p.textContent = line;
+                else p.appendChild(document.createElement('br'));
+                return p;
+            }));
+        } else editor.value = text;
+    }
+
+    populate(mode === 'direct' ? target : 'FFTEST_OLD_DRAFT');
+    button.addEventListener('click', () => {
+        record('click', { sent: getText() });
+        populate('');
+    });
+    editor.addEventListener('keydown', event => {
+        if (event.key !== 'Enter') return;
+        record('enter', { sent: getText() });
+        populate('');
+    });
+    form.append(editor, button);
+    document.body.append(form);
+    record('initial');
+
+    if (mode !== 'direct' && mode !== 'stale') {
+        setTimeout(() => {
+            populate(target);
+            record('new URL prompt populated');
+        }, 800);
+    }
+</script>

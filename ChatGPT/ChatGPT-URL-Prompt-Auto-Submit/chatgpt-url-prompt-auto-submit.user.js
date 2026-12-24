@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI Chat URL Prompt Auto Submit
 // @namespace    https://github.com/shiquda/shiquda_Userscript
-// @version      2.0.0
+// @version      2.0.1
 // @description  Automatically submits prompts passed via ?q= or ?prompt= on ChatGPT and Gemini. ChatGPT pre-fills its composer; Gemini has no such URL parameter, so the script fills its Quill composer itself.
 // @author       shiquda
 // @match        https://chatgpt.com/*
@@ -62,6 +62,38 @@
             || document.querySelector('form[data-chatgpt-composer] div.ProseMirror[contenteditable="true"]')
             || document.querySelector('div.ProseMirror[contenteditable="true"]')
             || document.querySelector('[contenteditable="true"][role="textbox"]');
+    }
+
+    // 已生成的会话页可能保留旧 q/prompt（或导航记录中的参数），不再自动发送。
+    function onChatGPTConversation() {
+        return /\/(?:c|uc)\/[^/]+(?:\/|$)/.test(location.pathname);
+    }
+
+    function normalizeChatGPTPrompt(text) {
+        // 保留内部空格、换行和零宽连接符；只统一换行符和首尾空白。
+        return text.replace(/\r\n?/g, '\n').trim();
+    }
+
+    function chatGPTPromptMatches(editor) {
+        if (!editor) return false;
+        let raw;
+        if (typeof editor.value === 'string') {
+            raw = editor.value;
+        } else if (editor.classList.contains('ProseMirror')
+            && editor.childNodes.length
+            && [...editor.childNodes].every(node => node.nodeName === 'P')) {
+            // 浏览器的 innerText 会给相邻 p 插入两个换行，但 ProseMirror
+            // 按每个段落一个换行序列化文本。空段落中的占位 br 不属于内容。
+            raw = [...editor.children].map(p =>
+                p.childNodes.length === 1 && p.firstChild.nodeName === 'BR'
+                    ? ''
+                    : p.innerText
+            ).join('\n');
+        } else {
+            raw = editor.innerText ?? editor.textContent ?? '';
+        }
+
+        return normalizeChatGPTPrompt(raw) === normalizeChatGPTPrompt(promptText);
     }
 
     function getChatGPTComposerRoot(editor) {
@@ -231,13 +263,21 @@
     }
 
     function tickChatGPT() {
-        const editor = getChatGPTEditor();
-        if (!editorText(editor)) {
-            // ?q= 的预填还没落到输入框，等 ChatGPT 自己填好再提交
-            timedOut('composer stayed empty');
+        if (onChatGPTConversation()) {
+            stop('already on a conversation page, skipped');
             return;
         }
 
+        const editor = getChatGPTEditor();
+        if (!editorText(editor) || !chatGPTPromptMatches(editor)) {
+            // Firefox / ChatGPT 可能先恢复旧草稿，再异步预填本次 URL 的问题。
+            // 不能发送任何非空文本，也不能清空或覆盖用户自己的草稿。
+            textSeenAt = 0;
+            timedOut('composer did not match URL prompt');
+            return;
+        }
+
+        if (timedOut('waiting to submit matching prompt')) return;
         if (!textSeenAt) textSeenAt = Date.now();
 
         const button = findChatGPTSendButton(editor);
