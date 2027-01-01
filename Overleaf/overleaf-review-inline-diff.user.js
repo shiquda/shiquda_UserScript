@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Overleaf Review Inline Diff
 // @namespace    http://tampermonkey.net/
-// @version      0.4.3
-// @description  Review inline diffs in Overleaf, or open a wider view to accept or reject changes.
+// @version      0.5.0
+// @description  Compare Overleaf changes inline or side by side, then accept or reject them.
 // @license      MIT
 // @match        https://*.overleaf.com/project/*
 // @run-at       document-idle
@@ -75,6 +75,28 @@
     .ol-inline-diff-dialog > .ol-inline-diff-text {
       min-height: 0; padding: 20px; font-size: 14px; line-height: 1.65; overscroll-behavior: contain;
     }
+    .ol-inline-diff-dialog header { flex-wrap: wrap; }
+    .ol-inline-diff-dialog h2 { margin-right: auto; }
+    .ol-inline-diff-dialog:has(> .ol-diff-split) { width: min(1240px, calc(100vw - 32px)); }
+    .ol-diff-split {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+      min-height: 0; overflow: auto; overscroll-behavior: contain;
+    }
+    .ol-diff-split > strong {
+      position: sticky; top: 0; background: var(--surface); z-index: 1;
+      padding: 10px 16px; font-size: 13px; border-bottom: 1px solid var(--rule);
+    }
+    .ol-diff-split > strong::before {
+      content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 8px;
+      border-radius: 2px; background: #db6565;
+    }
+    .ol-diff-split > strong:nth-child(2)::before { background: #32af70; }
+    .ol-diff-split > :nth-child(even) { border-left: 1px solid var(--rule); }
+    .ol-diff-split > .ol-inline-diff-text {
+      overflow: visible; padding: 16px; font-size: 14px; line-height: 1.65;
+    }
+    .ol-diff-split del { text-decoration: none; }
+    .ol-diff-split .ol-diff-pair { outline: 1px solid currentColor; border-radius: 2px; }
     .ol-inline-diff-dialog button:focus-visible, .ol-inline-diff-expand:focus-visible {
       outline: 2px solid currentColor; outline-offset: 2px;
     }
@@ -207,6 +229,47 @@
     return button && !button.matches(':disabled, [aria-disabled="true"]') ? button : null;
   }
 
+  function splitView(inline) {
+    const grid = document.createElement('div');
+    grid.className = 'ol-diff-split';
+    grid.tabIndex = 0;
+    const old = inline.cloneNode(false);
+    const next = inline.cloneNode(false);
+    old.removeAttribute('tabindex');
+    next.removeAttribute('tabindex');
+    const pairs = new Map();
+    let group;
+    for (const node of inline.childNodes) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        old.append(node.cloneNode());
+        next.append(node.cloneNode());
+        group = null;
+      } else {
+        const mark = node.cloneNode(true);
+        (node.localName === 'del' ? old : next).append(mark);
+        group ??= [];
+        group.push(mark);
+        pairs.set(mark, group);
+      }
+    }
+    for (const [label, column] of [['Original', old], ['Revised', next]]) {
+      const heading = document.createElement('strong');
+      heading.textContent = label;
+      grid.append(heading);
+      column.setAttribute('role', 'group');
+      column.setAttribute('aria-label', label);
+    }
+    grid.append(old, next);
+    function highlight(event) {
+      for (const mark of pairs.get(event.target) ?? []) {
+        mark.classList.toggle('ol-diff-pair', event.type === 'pointerover');
+      }
+    }
+    grid.addEventListener('pointerover', highlight);
+    grid.addEventListener('pointerout', highlight);
+    return grid;
+  }
+
   function openWideDiff(entry, state) {
     if (!state.box?.isConnected || state.dialog?.open) return;
     const dialog = document.createElement('dialog');
@@ -220,9 +283,21 @@
     const close = dialogButton('Close', 'btn btn-secondary');
     close.autofocus = true;
     close.addEventListener('click', () => dialog.close());
-    header.append(title, close);
+    const toggle = dialogButton('Side by side', 'btn btn-secondary');
+    header.append(title, toggle, close);
     const copy = state.box.cloneNode(true);
     copy.tabIndex = 0;
+    let split, active = copy, savedScroll = 0;
+    toggle.addEventListener('click', () => {
+      split ??= splitView(copy);
+      const target = active === copy ? split : copy;
+      const scroll = active.scrollTop;
+      active.replaceWith(target);
+      target.scrollTop = savedScroll;
+      savedScroll = scroll;
+      active = target;
+      toggle.textContent = active === split ? 'Inline' : 'Side by side';
+    });
     const footer = document.createElement('footer');
     for (const label of ['Reject change', 'Accept change']) {
       const accept = label === 'Accept change';
